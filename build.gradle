@@ -57,9 +57,9 @@ loom {
 
 dependencies { gametestCompileOnly "maven.modrinth:modmenu:21.0.0" }
 
-// Optional compatibility runs with the user's own render mods (jars copied into testlibs/, not shipped):
+// Optional compatibility runs with other render mods (jars copied into testlibs/, not shipped):
 //   -Pvoxy=official | -Pvoxy=fork   adds Voxy (official = OpenGL only, fork = has a Vulkan renderer)
-//   -Piris                          adds Iris (shaders off, as the user plays)
+//   -Piris                          adds Iris (shaders off)
 dependencies {
 	if (project.hasProperty("voxy")) localRuntime fileTree(dir: "testlibs/voxy-${project.property('voxy')}", include: "*.jar")
 	if (project.hasProperty("iris")) localRuntime fileTree(dir: "testlibs/iris", include: "*.jar")
@@ -75,7 +75,7 @@ loom {
 tasks.matching { it.name == "runClientGameTest" }.configureEach {
 	doFirst {
 		if (project.hasProperty("iris") && !project.hasProperty("shaders")) {
-			// The user's own Iris config: shaders off (Iris with shaders on cannot start on Vulkan).
+			// Iris config with shaders off (Iris with shaders on cannot start on Vulkan).
 			def cfg = new File(file("build/run/clientGameTest"), "config"); cfg.mkdirs()
 			new File(cfg, "iris.properties").text = "enableShaders=false\nshaderPack=\nallowUnknownShaders=false\n"
 		}
