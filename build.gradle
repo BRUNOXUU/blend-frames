@@ -1,0 +1,133 @@
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+base { archivesName = "blend-frames-fabric-${project.minecraft_version}" }
+
+repositories {
+	exclusiveContent {
+		forRepository { maven { name = "Modrinth"; url = "https://api.modrinth.com/maven" } }
+		filter { includeGroup "maven.modrinth" }
+	}
+}
+
+dependencies {
+	// Optional integration: adds a tab to Sodium's settings screen. Also loaded in dev runs for testing.
+	compileOnly "maven.modrinth:sodium:${project.sodium_version}"
+	localRuntime "maven.modrinth:sodium:${project.sodium_version}"
+	localRuntime "maven.modrinth:sodium-extra:${project.sodium_extra_version}"
+	compileOnly "maven.modrinth:modmenu:21.0.0"
+	localRuntime "maven.modrinth:modmenu:21.0.0"
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+}
+
+processResources {
+	def version = project.version
+	inputs.property "version", version
+	filesMatching("fabric.mod.json") { expand "version": version }
+}
+
+tasks.withType(JavaCompile).configureEach { it.options.release = 25 }
+
+java {
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
+}
+
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = "blendframes-test"
+		enableGameTests = false
+		enableClientGameTests = true
+		eula = true
+	}
+}
+dependencies { gametestCompileOnly "maven.modrinth:sodium:${project.sodium_version}" }
+dependencies { gametestCompileOnly "maven.modrinth:sodium-extra:${project.sodium_extra_version}" }
+
+// ./gradlew runClientGameTest -Pvulkan  -> run the client test on the Vulkan backend
+loom {
+	runs.matching { it.name == "clientGameTest" }.configureEach {
+		if (project.hasProperty("vulkan")) programArgs "--graphicsBackend", "vulkan"
+	}
+}
+
+dependencies { gametestCompileOnly "maven.modrinth:modmenu:21.0.0" }
+
+// Optional compatibility runs with the user's own render mods (jars copied into testlibs/, not shipped):
+//   -Pvoxy=official | -Pvoxy=fork   adds Voxy (official = OpenGL only, fork = has a Vulkan renderer)
+//   -Piris                          adds Iris (shaders off, as the user plays)
+dependencies {
+	if (project.hasProperty("voxy")) localRuntime fileTree(dir: "testlibs/voxy-${project.property('voxy')}", include: "*.jar")
+	if (project.hasProperty("iris")) localRuntime fileTree(dir: "testlibs/iris", include: "*.jar")
+}
+loom {
+	runs.matching { it.name == "clientGameTest" }.configureEach {
+		if (project.hasProperty("opengl")) programArgs "--graphicsBackend", "opengl"
+	}
+}
+
+// -Pshaders : with -Piris, turns Iris shaders on with the BSL pack from testlibs/shaderpacks
+// (the test run folder is wiped before each run, so the pack and Iris config are copied in here).
+tasks.matching { it.name == "runClientGameTest" }.configureEach {
+	doFirst {
+		if (project.hasProperty("iris") && !project.hasProperty("shaders")) {
+			// The user's own Iris config: shaders off (Iris with shaders on cannot start on Vulkan).
+			def cfg = new File(file("build/run/clientGameTest"), "config"); cfg.mkdirs()
+			new File(cfg, "iris.properties").text = "enableShaders=false\nshaderPack=\nallowUnknownShaders=false\n"
+		}
+		if (project.hasProperty("shaders")) {
+			def runDir = file("build/run/clientGameTest")
+			copy { from "testlibs/shaderpacks"; into new File(runDir, "shaderpacks") }
+			def cfg = new File(runDir, "config"); cfg.mkdirs()
+			new File(cfg, "iris.properties").text = "enableShaders=true\nshaderPack=BSL_v10.1.8.zip\nallowUnknownShaders=false\n"
+		}
+	}
+}
+
+// Ship the license inside the jar.
+jar { from("LICENSE") { rename { "LICENSE_blendframes" } } }
+
+// Dev-only performance run with shaders:
+//   ./gradlew runClient -PperfRun -Piris -Pvoxy=official
+// OpenGL, BSL with heavy settings, 1920x1080, sound off, straight into the PacingTest world;
+// the test source set's PerfCycle steps through off / 2x / 1.5x (uncapped, then capped at 30 and 20)
+// and logs FPS for each phase, then closes the game.
+loom {
+	runs.matching { it.name == "client" }.configureEach {
+		if (project.hasProperty("perfRun")) {
+			source sourceSets.gametest
+			// -PperfVulkan: same run on Vulkan without shaders (Iris shaders can't run on Vulkan)
+			programArgs "--graphicsBackend", project.hasProperty("perfVulkan") ? "vulkan" : "opengl",
+				"--quickPlaySingleplayer", "PacingTest", "--width", "1920", "--height", "1080"
+			vmArg "-Dblendframes.perfCycle=true"
+		}
+	}
+}
+tasks.matching { it.name == "runClient" }.configureEach {
+	doFirst {
+		if (project.hasProperty("perfRun")) {
+			def runDir = file("run")
+			if (project.hasProperty("perfVulkan")) {
+				def cfgV = new File(runDir, "config"); cfgV.mkdirs()
+				new File(cfgV, "iris.properties").text = "enableShaders=false\nshaderPack=\n"
+			}
+			copy { from "testlibs/shaderpacks"; into new File(runDir, "shaderpacks") }
+			// Heavy BSL settings so the GPU is the bottleneck (low FPS).
+			new File(runDir, "shaderpacks/BSL_v10.1.8.zip.txt").text =
+				"shadowMapResolution=8192\nshadowDistance=1024.0\nMULTICOLORED_BLOCKLIGHT=true\nADVANCED_MATERIALS=true\nDOF=true\n"
+			def cfg = new File(runDir, "config"); cfg.mkdirs()
+			new File(cfg, "iris.properties").text = "enableShaders=true\nshaderPack=BSL_v10.1.8.zip\nallowUnknownShaders=false\n"
+			new File(cfg, "blendframes.properties").text = "mode=off\nauto=false\nreprojection=true\n"
+			// Sound off in the test game only (never the real game's options).
+			def opts = new File(runDir, "options.txt")
+			def lines = opts.exists() ? opts.readLines().findAll { !it.startsWith("soundCategory_master:") && !it.startsWith("renderDistance:") && !it.startsWith("enableVsync:") && !it.startsWith("maxFps:") && !it.startsWith("inactivityFpsLimit:") } : []
+			// inactivityFpsLimit: without input the game would drop to 30 FPS ("AFK") mid-test.
+			lines += ["soundCategory_master:0.0", "renderDistance:16", "enableVsync:false", "maxFps:260", "inactivityFpsLimit:\"minimized\""]
+			opts.text = lines.join("\n") + "\n"
+		}
+	}
+}

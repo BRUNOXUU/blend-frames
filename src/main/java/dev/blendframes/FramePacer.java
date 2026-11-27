@@ -1,0 +1,140 @@
+package dev.blendframes;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.commands.CommandEncoder;
+import com.mojang.renderpearl.api.commands.GpuQueryPool;
+import java.util.OptionalLong;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Decides when the held real frame is presented so that the blended frame and the real frame
+ * stay on screen for equal time.
+ *
+ * <p>The held frame becomes due at {@code blendPresentTime + position * realFrameInterval}; it is
+ * presented at the first safe checkpoint after that (between game ticks, inside the frame
+ * limiter's wait, between frame-graph passes, before the GUI...). Because the GPU shows images in
+ * submission order, CPU time alone isn't enough: a GPU timestamp is written right before every
+ * present, and a few frames later the measured on-screen times are compared and {@code position}
+ * is nudged until both frames get half the interval. That works whether the game is CPU- or
+ * GPU-bound and at any frame rate or refresh rate.
+ */
+final class FramePacer {
+	private static final Logger LOGGER = LoggerFactory.getLogger("blendframes");
+	private static final int RING = 8;
+	private static final int READ_DELAY = 4;
+	private static final double GAIN = 0.05;
+	private static final long MAX_INTERVAL_NS = 250_000_000L;
+
+	private @Nullable GpuQueryPool pool;
+	private boolean poolFailed;
+
+	/** One cycle = a blended frame C_k followed by its held real frame B_k. */
+	private long cycle;
+	private final boolean[] hasBlend = new boolean[RING];
+	private final boolean[] hasHeld = new boolean[RING];
+	private final boolean[] consecutive = new boolean[RING];
+
+	private long blendPresentNs;
+	private long lastRealNs;
+	private double realIntervalNs = 1e9 / 60;
+	/** Fraction of the real frame interval after the blended frame at which the held frame is due. */
+	private double position = 0.5;
+	/** Smoothed share of on-screen time taken by the blended frame; 0.5 is perfectly even, -1 unknown. */
+	private double blendShare = -1;
+
+	/** Called once per real frame, at the end-of-frame blit. */
+	void onRealFrame() {
+		long now = System.nanoTime();
+		long dt = now - this.lastRealNs;
+		this.lastRealNs = now;
+		if (dt > 0 && dt < MAX_INTERVAL_NS) {
+			this.realIntervalNs = this.realIntervalNs * 0.9 + dt * 0.1;
+		}
+	}
+
+	long dueTimeNs() {
+		return this.blendPresentNs + (long) (this.position * this.realIntervalNs);
+	}
+
+	boolean isDue() {
+		return System.nanoTime() >= this.dueTimeNs();
+	}
+
+	void markBlendPresent(CommandEncoder encoder, boolean previousFrameBlended) {
+		this.readResults();
+		this.cycle++;
+		int slot = this.slot(this.cycle);
+		this.hasBlend[slot] = false;
+		this.hasHeld[slot] = false;
+		// Feedback only makes sense when C_k and C_k+1 are one real frame apart (2x mode).
+		this.consecutive[slot] = previousFrameBlended;
+		this.blendPresentNs = System.nanoTime();
+		if (this.writeTimestamp(encoder, slot * 2)) this.hasBlend[slot] = true;
+	}
+
+	void markHeldPresent(CommandEncoder encoder) {
+		int slot = this.slot(this.cycle);
+		if (this.writeTimestamp(encoder, slot * 2 + 1)) this.hasHeld[slot] = true;
+	}
+
+	double position() {
+		return this.position;
+	}
+
+	double blendShare() {
+		return this.blendShare;
+	}
+
+	double realIntervalMs() {
+		return this.realIntervalNs / 1e6;
+	}
+
+	private boolean writeTimestamp(CommandEncoder encoder, int index) {
+		GpuQueryPool pool = this.pool();
+		if (pool == null) return false;
+		encoder.writeTimestamp(pool, index);
+		return true;
+	}
+
+	/** Cycle k: blended frame on screen from C_k to B_k, held frame from B_k to C_k+1. */
+	private void readResults() {
+		GpuQueryPool pool = this.pool;
+		long k = this.cycle - READ_DELAY;
+		if (pool == null || k < 1) return;
+		int cur = this.slot(k);
+		int next = this.slot(k + 1);
+		if (!this.hasBlend[cur] || !this.hasHeld[cur] || !this.hasBlend[next] || !this.consecutive[next]) return;
+
+		OptionalLong blend = pool.getValue(cur * 2);
+		OptionalLong held = pool.getValue(cur * 2 + 1);
+		OptionalLong nextBlend = pool.getValue(next * 2);
+		if (blend.isEmpty() || held.isEmpty() || nextBlend.isEmpty()) return;
+
+		long blendTime = held.getAsLong() - blend.getAsLong();
+		long heldTime = nextBlend.getAsLong() - held.getAsLong();
+		if (blendTime < 0 || heldTime < 0 || blendTime + heldTime == 0) return;
+
+		double share = (double) blendTime / (blendTime + heldTime);
+		this.blendShare = this.blendShare < 0 ? share : this.blendShare * 0.9 + share * 0.1;
+		// Blended frame on screen too briefly -> make the held frame due later, and vice versa.
+		this.position = Math.clamp(this.position + GAIN * (0.5 - share), 0.0, 1.0);
+	}
+
+	private @Nullable GpuQueryPool pool() {
+		if (this.pool == null && !this.poolFailed) {
+			try {
+				this.pool = RenderSystem.getDevice().createTimestampQueryPool(RING * 2);
+			} catch (RuntimeException e) {
+				this.poolFailed = true;
+				LOGGER.warn("GPU timestamps unavailable; frame pacing uses CPU timing only", e);
+			}
+		}
+		return this.pool;
+	}
+
+	private int slot(long n) {
+		return (int) (n % RING);
+	}
+}
