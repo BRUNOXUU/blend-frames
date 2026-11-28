@@ -72,6 +72,55 @@ public class ShowcaseCapture implements FabricClientGameTest {
 				context.computeOnClient(mc -> FrameBlender.generatedPerSecond),
 				context.computeOnClient(mc -> FrameBlender.pacingBlendShare()));
 			BlendFramesClientTest.capture(context, "showcase_frames", fps * 5);
+
+			if (Boolean.getBoolean("blendframes.showcaseGallery")) gallery(context, speed);
 		}
+	}
+
+	/** Stills for the Modrinth gallery, in the same scenic spot. */
+	private static void gallery(ClientGameTestContext context, float speed) {
+		// Generated frame while turning: with reprojection vs plain blending.
+		float yaw0 = context.computeOnClient(mc -> mc.player.getYRot());
+		for (boolean reproj : new boolean[]{true, false}) {
+			context.runOnClient(mc -> {
+				BlendConfig.reprojection = reproj;
+				mc.options.framerateLimit().set(20);
+				mc.player.setYRot(yaw0);
+				mc.player.yRotO = yaw0;
+				CameraSpin.start(mc, speed * 1.6f);
+			});
+			context.waitTicks(10);
+			BlendFramesClientTest.capture(context, reproj ? "gallery_reprojection" : "gallery_blend", 6);
+		}
+		context.runOnClient(mc -> {
+			BlendConfig.reprojection = true;
+			BlendConfig.mode = BlendMode.X2;
+			mc.options.framerateLimit().set(60);
+			CameraSpin.basePitch = 18;
+			CameraSpin.start(mc, 12f);
+			if (mc.gui.hud.isHidden()) mc.gui.hud.toggle();
+			me.flashyreese.mods.sodiumextra.client.SodiumExtraClientMod.options().extraSettings.showFps = true;
+		});
+		context.waitTicks(80);
+		context.takeScreenshot("gallery-fps-counter");
+		context.runOnClient(mc -> me.flashyreese.mods.sodiumextra.client.SodiumExtraClientMod.options().extraSettings.showFps = false);
+
+		var page = context.computeOnClient(mc -> {
+			for (var mod : net.caffeinemc.mods.sodium.client.config.ConfigManager.CONFIG.getModOptions()) {
+				if (mod.configId().equals("blendframes") && !mod.pages().isEmpty()) return mod.pages().get(0);
+			}
+			return null;
+		});
+		context.setScreen(() -> net.caffeinemc.mods.sodium.client.gui.VideoSettingsScreen.createScreen(null,
+			(net.caffeinemc.mods.sodium.client.config.structure.OptionPage) page));
+		context.waitTicks(10);
+		context.takeScreenshot("gallery-sodium-tab");
+
+		context.setScreen(() -> new dev.blendframes.BlendConfigScreen(null));
+		context.waitForScreen(dev.blendframes.BlendConfigScreen.class);
+		context.waitTicks(10);
+		context.takeScreenshot("gallery-modmenu");
+		context.setScreen(() -> null);
+		context.runOnClient(mc -> CameraSpin.stop());
 	}
 }

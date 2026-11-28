@@ -94,6 +94,10 @@ loom {
 	runs.matching { it.name == "clientGameTest" }.configureEach {
 		if (project.hasProperty("showcase")) {
 			vmArg "-Dblendframes.showcase=true"
+			if (project.hasProperty("showcase.gallery")) {
+				vmArg "-Dblendframes.showcaseGallery=true"
+				programArgs "--width", "1920", "--height", "1080"
+			}
 			["seed", "biome", "fps", "speed", "hover"].each { k ->
 				def v = project.findProperty("showcase." + k)
 				if (v != null) vmArg "-Dblendframes.showcase${k.capitalize()}=${v}"
