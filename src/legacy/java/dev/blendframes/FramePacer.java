@@ -2,9 +2,10 @@ package dev.blendframes;
 
 import java.util.OptionalLong;
 import org.jspecify.annotations.Nullable;
+import org.lwjgl.opengl.ARBTimerQuery;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL15;
-import org.lwjgl.opengl.GL33;
+import org.lwjgl.opengl.GLCapabilities;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -96,7 +97,7 @@ final class FramePacer {
 	private boolean writeTimestamp(int index) {
 		int[] queries = this.queries();
 		if (queries == null) return false;
-		GL33.glQueryCounter(queries[index], GL33.GL_TIMESTAMP);
+		ARBTimerQuery.glQueryCounter(queries[index], ARBTimerQuery.GL_TIMESTAMP);
 		return true;
 	}
 
@@ -104,7 +105,7 @@ final class FramePacer {
 	private OptionalLong value(int index) {
 		int id = this.queries[index];
 		if (GL15.glGetQueryObjecti(id, GL15.GL_QUERY_RESULT_AVAILABLE) == 0) return OptionalLong.empty();
-		return OptionalLong.of(GL33.glGetQueryObjecti64(id, GL15.GL_QUERY_RESULT));
+		return OptionalLong.of(ARBTimerQuery.glGetQueryObjecti64(id, GL15.GL_QUERY_RESULT));
 	}
 
 	/** Cycle k: blended frame on screen from C_k to B_k, held frame from B_k to C_k+1. */
@@ -133,7 +134,9 @@ final class FramePacer {
 	private int @Nullable [] queries() {
 		if (this.queries == null && !this.queriesFailed) {
 			try {
-				if (!GL.getCapabilities().OpenGL33) throw new IllegalStateException("OpenGL 3.3 timestamp queries not supported");
+				// Core in OpenGL 3.3; 1.21.6 - 1.21.8 create a 3.2 context, where ARB_timer_query provides them.
+				GLCapabilities caps = GL.getCapabilities();
+				if (!caps.OpenGL33 && !caps.GL_ARB_timer_query) throw new IllegalStateException("GL timestamp queries not supported");
 				int[] ids = new int[RING * 2];
 				GL15.glGenQueries(ids);
 				this.queries = ids;

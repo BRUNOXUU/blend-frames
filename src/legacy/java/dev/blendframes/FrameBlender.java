@@ -169,7 +169,7 @@ public final class FrameBlender {
 		BlendMode mode = BlendConfig.mode;
 		Minecraft minecraft = Minecraft.getInstance();
 		// While the loading overlay is up, only vanilla shaders are available, so modded pipelines can't compile yet.
-		boolean ready = !broken && minecraft.getOverlay() == null && main.getColorTexture() != null && mainView != null;
+		boolean ready = !broken && minecraft.isGameLoadFinished() && minecraft.getOverlay() == null && main.getColorTexture() != null && mainView != null;
 		if (mode == BlendMode.OFF || !ready || !isWarm()) {
 			prevValid = false;
 			pendingPresent = false;
