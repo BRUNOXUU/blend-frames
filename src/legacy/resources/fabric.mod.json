@@ -1,0 +1,40 @@
+{
+	"schemaVersion": 1,
+	"id": "blendframes",
+	"version": "${version}",
+	"name": "Blend Frames",
+	"description": "Inserts blended in-between frames for smoother motion.",
+	"authors": [
+		"Brunu"
+	],
+	"license": "MIT",
+	"icon": "assets/blendframes/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"dev.blendframes.BlendFrames"
+		],
+		"sodium:config_api_user": [
+			"dev.blendframes.compat.SodiumConfigPage"
+		],
+		"modmenu": [
+			"dev.blendframes.compat.ModMenuIntegration"
+		]
+	},
+	"mixins": [
+		"blendframes.mixins.json",
+		"blendframes.compat.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=0.18.4",
+		"minecraft": "${minecraft_dep}",
+		"java": ">=21",
+		"fabric-key-binding-api-v1": "*",
+		"fabric-lifecycle-events-v1": "*"
+	},
+	"suggests": {
+		"sodium": ">=0.9.2",
+		"sodium-extra": ">=0.9.4",
+		"modmenu": "*"
+	}
+}

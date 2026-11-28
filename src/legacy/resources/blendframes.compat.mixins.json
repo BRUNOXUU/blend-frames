@@ -1,0 +1,7 @@
+{
+	"required": false,
+	"package": "dev.blendframes.mixin.compat",
+	"compatibilityLevel": "JAVA_21",
+	"client": ["SodiumExtraHudMixin"],
+	"injectors": { "defaultRequire": 0 }
+}

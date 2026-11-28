@@ -1,0 +1,11 @@
+{
+	"required": true,
+	"package": "dev.blendframes.test.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"client": [
+		"MinecraftSpinMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

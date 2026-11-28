@@ -1,0 +1,312 @@
+package dev.blendframes;
+
+import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.pipeline.TextureTarget;
+import com.mojang.blaze3d.platform.DepthTestFunction;
+import com.mojang.blaze3d.shaders.UniformType;
+import com.mojang.blaze3d.systems.CommandEncoder;
+import com.mojang.blaze3d.systems.RenderPass;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.textures.FilterMode;
+import com.mojang.blaze3d.textures.GpuTextureView;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import java.util.OptionalInt;
+import java.util.concurrent.locks.LockSupport;
+import net.minecraft.client.Minecraft;
+import net.minecraft.resources.Identifier;
+import org.jspecify.annotations.Nullable;
+import org.lwjgl.glfw.GLFW;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Frame blending: once real frame B is rendered, an in-between frame C = mix(A, B) is
+ * presented first, and B itself is presented partway through rendering the next frame.
+ * Display order: A, C, B, C', B', ...
+ *
+ * <p>Minecraft 1.21.11 version (OpenGL): frames reach the screen with presentTexture() and a
+ * buffer swap, instead of 26.x's GpuSurface.
+ */
+public final class FrameBlender {
+	public static final RenderPipeline PIPELINE = RenderPipeline.builder()
+		.withLocation(Identifier.fromNamespaceAndPath("blendframes", "pipeline/frame_blend"))
+		.withVertexShader("core/screenquad")
+		.withFragmentShader(Identifier.fromNamespaceAndPath("blendframes", "core/frame_blend"))
+		.withUniform("ReprojectInfo", UniformType.UNIFORM_BUFFER)
+		.withSampler("PrevFinal")
+		.withSampler("CurFinal")
+		.withSampler("PrevWorld")
+		.withSampler("CurWorld")
+		.withSampler("CurScene")
+		.withSampler("HandDepth")
+		.withoutBlend()
+		.withDepthWrite(false)
+		.withDepthTestFunction(DepthTestFunction.NO_DEPTH_TEST)
+		.withVertexFormat(DefaultVertexFormat.EMPTY, VertexFormat.Mode.TRIANGLES)
+		.build();
+
+	private static @Nullable TextureTarget prevFrame;
+	private static @Nullable TextureTarget blendFrame;
+	private static boolean prevValid;
+	private static boolean pendingPresent;
+	private static boolean alternate;
+	/** Present calls that block longer than this (VSync off) mean the GPU is saturated. */
+	private static final long SATURATION_BLOCK_NS = 1_500_000L;
+	private static final long DEGRADE_MIN_NS = 2_000_000_000L;
+	private static final long DEGRADE_MAX_NS = 16_000_000_000L;
+	/** While the GPU is saturated, 2x falls back to the 1.5x rhythm until this time. */
+	private static long degradedUntilNs;
+	private static long degradeWindowNs = DEGRADE_MIN_NS;
+	/** Generated frames skipped because the GPU was saturated (for diagnostics and tests). */
+	public static long gpuSaturationSkips;
+	private static boolean lastFrameBlended;
+	/** Whether the last generated frame used camera reprojection (for diagnostics and tests). */
+	public static volatile boolean lastFrameReprojected;
+	/** Test hook: receives (blended frame, real frame) each time a blended frame is inserted. Null in normal play. */
+	public static java.util.function.@Nullable BiConsumer<RenderTarget, RenderTarget> captureHook;
+	private static boolean broken;
+	/** Counters for diagnostics and the automated client test. */
+	public static long blendedFramesShown;
+	public static long heldFramesShown;
+	public static long realFrames;
+	/** Frames per second over the last full second, for the HUD. */
+	public static volatile int generatedPerSecond;
+	public static volatile int realPerSecond;
+	private static int generatedThisSecond;
+	private static int realThisSecond;
+	private static long secondStart;
+
+	private static final FramePacer PACER = new FramePacer();
+	private static final Logger LOGGER = LoggerFactory.getLogger("blendframes");
+
+	private FrameBlender() {}
+
+	public static boolean isBroken() {
+		return broken;
+	}
+
+	/** Frames are being generated right now (mode on, and the auto mode, if enabled, says so). */
+	public static boolean isActive() {
+		return BlendConfig.mode != BlendMode.OFF && (!BlendConfig.auto || AutoMode.active());
+	}
+
+	/** Generating, or close enough to switching on that the previous-frame copies are kept fresh. */
+	public static boolean isWarm() {
+		return BlendConfig.mode != BlendMode.OFF && (!BlendConfig.auto || AutoMode.standby());
+	}
+
+	public static double monitorRefreshRate() {
+		return AutoMode.refreshRate();
+	}
+
+	public static double smoothedRealFps() {
+		return AutoMode.smoothedFps();
+	}
+
+	/** For tests: pretend the monitor runs at this refresh rate (0 = detect again). */
+	public static void overrideMonitorRefreshRate(double hz) {
+		AutoMode.overrideRefreshRate(hz);
+	}
+
+	public static double pacingPosition() {
+		return PACER.position();
+	}
+
+	/** Share of on-screen time taken by blended frames; 0.5 means perfectly even pacing, -1 unknown. */
+	public static double pacingBlendShare() {
+		return PACER.blendShare();
+	}
+
+	public static double pacingFrameIntervalMs() {
+		return PACER.realIntervalMs();
+	}
+
+	/**
+	 * A point where no render pass is open (between ticks, between frame-graph passes, before the
+	 * GUI...), so presenting the held frame is safe. Presents it once it is due.
+	 */
+	public static void checkpoint() {
+		if (pendingPresent && PACER.isDue()) {
+			presentPending();
+		}
+	}
+
+	/**
+	 * Right before the vanilla frame limiter sleeps. If the held frame becomes due during that
+	 * sleep, wait until it is due, present it, and let the limiter sleep the rest.
+	 */
+	public static void beforeFrameLimiter(long limiterEndNs) {
+		if (!pendingPresent) return;
+		long due = PACER.dueTimeNs();
+		if (due >= limiterEndNs) return;
+		long remaining;
+		while ((remaining = due - System.nanoTime()) > 0) {
+			if (remaining > 1_000_000L) {
+				LockSupport.parkNanos(remaining - 500_000L);
+			} else {
+				Thread.onSpinWait();
+			}
+		}
+		presentPending();
+	}
+
+	/** Replaces vanilla's end-of-frame main render target blit to the window (before the buffer swap). */
+	public static void blitToScreen(RenderTarget main) {
+		CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
+		GpuTextureView mainView = main.getColorTextureView();
+		realFrames++;
+		countSecond(false);
+		PACER.onRealFrame();
+		AutoMode.update(PACER.realIntervalMs());
+		boolean previousFrameBlended = lastFrameBlended;
+		lastFrameBlended = false;
+		if (pendingPresent) {
+			// No checkpoint came late enough this frame; show it now rather than drop it.
+			presentPending();
+		}
+		BlendMode mode = BlendConfig.mode;
+		Minecraft minecraft = Minecraft.getInstance();
+		// While the loading overlay is up, only vanilla shaders are available, so modded pipelines can't compile yet.
+		boolean ready = !broken && minecraft.getOverlay() == null && main.getColorTexture() != null && mainView != null;
+		if (mode == BlendMode.OFF || !ready || !isWarm()) {
+			prevValid = false;
+			pendingPresent = false;
+			Reprojection.invalidate();
+			Reprojection.endFrame();
+			encoder.presentTexture(mainView);
+			return;
+		}
+
+		ensureTargets(main.width, main.height);
+		// In "only when needed" standby, frames are shown as is but the copies stay fresh, so
+		// switching on later is seamless.
+		// GPU saturation guard: when presents start waiting for the GPU, 2x uses the 1.5x rhythm for a
+		// while (the driver can take 1.5 presents per real frame without blocking where 2 would stall).
+		boolean degraded = mode == BlendMode.X2 && System.nanoTime() < degradedUntilNs;
+		boolean wanted = (mode == BlendMode.X2 && !degraded) || (alternate = !alternate);
+		if (degraded && !wanted) gpuSaturationSkips++;
+		boolean insert = isActive() && prevValid && wanted;
+		if (insert && !drawBlend(encoder, prevFrame.getColorTextureView(), mainView)) {
+			insert = false;
+		}
+		if (insert) {
+			if (captureHook != null) captureHook.accept(blendFrame, main);
+			encoder.presentTexture(blendFrame.getColorTextureView());
+			PACER.markBlendPresent(previousFrameBlended);
+			lastFrameBlended = true;
+			pendingPresent = true;
+			blendedFramesShown++;
+			countSecond(true);
+		} else {
+			encoder.presentTexture(mainView);
+			pendingPresent = false;
+		}
+
+		encoder.copyTextureToTexture(main.getColorTexture(), prevFrame.getColorTexture(), 0, 0, 0, 0, 0, main.width, main.height);
+		prevValid = true;
+		Reprojection.endFrame();
+	}
+
+		/**
+	 * A present had to wait for the GPU. Fall back to the 1.5x rhythm for a while; if full 2x stalls
+	 * again soon after the last fallback ended, the next fallback lasts twice as long (up to 16 s).
+	 */
+	private static void onGpuSaturated(long now) {
+		if (now < degradedUntilNs) return;
+		boolean againSoon = degradedUntilNs != 0 && now - degradedUntilNs < 1_000_000_000L;
+		degradeWindowNs = againSoon ? Math.min(degradeWindowNs * 2, DEGRADE_MAX_NS) : DEGRADE_MIN_NS;
+		degradedUntilNs = now + degradeWindowNs;
+	}
+
+	/**
+	 * Shows the real frame that was held back: a blit to the default framebuffer and a buffer swap.
+	 * Checkpoints sit outside render passes, and OpenGL keeps the swap in order with earlier work.
+	 */
+	public static void presentPending() {
+		if (!pendingPresent) return;
+		pendingPresent = false;
+		if (prevFrame == null || prevFrame.getColorTextureView() == null) return;
+		Minecraft minecraft = Minecraft.getInstance();
+		if (minecraft.getWindow().isMinimized()) return;
+
+		CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
+		encoder.presentTexture(prevFrame.getColorTextureView());
+		PACER.markHeldPresent();
+		long presentStart = System.nanoTime();
+		GLFW.glfwSwapBuffers(minecraft.getWindow().handle());
+		heldFramesShown++;
+		// With VSync off, a swap that blocks means the GPU is the bottleneck: the driver already
+		// holds as many frames as it allows. With VSync on, waiting is normal.
+		long presentEnd = System.nanoTime();
+		if (presentEnd - presentStart > SATURATION_BLOCK_NS && !minecraft.options.enableVsync().get()) {
+			onGpuSaturated(presentEnd);
+		}
+	}
+
+	private static void countSecond(boolean generated) {
+		if (generated) {
+			generatedThisSecond++;
+			return;
+		}
+		realThisSecond++;
+		long now = System.nanoTime();
+		if (now - secondStart >= 1_000_000_000L) {
+			generatedPerSecond = generatedThisSecond;
+			realPerSecond = realThisSecond;
+			generatedThisSecond = 0;
+			realThisSecond = 0;
+			secondStart = now;
+		}
+	}
+
+	private static boolean drawBlend(CommandEncoder encoder, GpuTextureView prev, GpuTextureView cur) {
+		boolean compiled;
+		try {
+			compiled = RenderSystem.getDevice().precompilePipeline(PIPELINE).isValid();
+		} catch (RuntimeException e) {
+			compiled = false;
+		}
+		if (!compiled) {
+			LOGGER.error("Frame blend shader failed to compile; Blend Frames is disabled for this session.");
+			broken = true;
+			return false;
+		}
+
+		boolean reproject = Reprojection.available();
+		var buffer = Reprojection.writeUniforms(reproject);
+		GpuTextureView prevWorld = reproject ? Reprojection.previousWorld().getColorTextureView() : prev;
+		GpuTextureView curWorld = reproject ? Reprojection.currentWorld().getColorTextureView() : cur;
+		var scene = reproject ? Reprojection.scene() : null;
+		var nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+		var linear = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
+		try (RenderPass pass = encoder.createRenderPass(() -> "Blend Frames", blendFrame.getColorTextureView(), OptionalInt.empty())) {
+			pass.setPipeline(PIPELINE);
+			pass.setUniform("ReprojectInfo", buffer);
+			pass.bindTexture("PrevFinal", prev, nearest);
+			pass.bindTexture("CurFinal", cur, nearest);
+			pass.bindTexture("PrevWorld", prevWorld, linear);
+			pass.bindTexture("CurWorld", curWorld, linear);
+			pass.bindTexture("CurScene", scene != null ? scene.getColorTextureView() : cur, nearest);
+			pass.bindTexture("HandDepth", scene != null ? scene.getDepthTextureView()
+				: Minecraft.getInstance().getMainRenderTarget().getDepthTextureView(), nearest);
+			pass.draw(0, 3);
+		}
+		lastFrameReprojected = reproject;
+		return true;
+	}
+
+	private static void ensureTargets(int width, int height) {
+		if (prevFrame == null) {
+			prevFrame = new TextureTarget("Blend Frames / Previous", width, height, false);
+			blendFrame = new TextureTarget("Blend Frames / Blended", width, height, false);
+			prevValid = false;
+		} else if (prevFrame.width != width || prevFrame.height != height) {
+			prevFrame.resize(width, height);
+			blendFrame.resize(width, height);
+			prevValid = false;
+			pendingPresent = false;
+		}
+	}
+}
