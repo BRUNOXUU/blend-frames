@@ -37,6 +37,10 @@ Frame blending makes motion look more continuous; it does **not** add real FPS. 
 
 The jar is written to `build/libs/`.
 
+## Author
+
+Made by **BRUNU** ([BRUNOXUU](https://github.com/BRUNOXUU)).
+
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) © BRUNU

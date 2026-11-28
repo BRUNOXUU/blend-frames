@@ -51,3 +51,7 @@ Tested with Sodium 0.9.2, Sodium Extra 0.9.4, Iris 1.11.7 (with and without the 
 - Contador **"+N gerados"** ao lado do FPS do **Sodium Extra**.
 
 A mistura de frames deixa o movimento mais contínuo, mas não aumenta o FPS real. Andar, mobs, partículas e água continuam misturados. Com um shaderpack do Iris, a reprojeção se desliga sozinha.
+
+---
+
+Made by **BRUNU** · [Source code on GitHub](https://github.com/BRUNOXUU/blend-frames) · MIT License
