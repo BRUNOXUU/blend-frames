@@ -2,6 +2,18 @@ plugins {
 	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
 }
 
+// -Pmc=<version> builds for another 1.21.x, with the versions from legacy/versions/<version>.properties
+// (gradle.properties here holds the 1.21.11 defaults). Files in ../src/legacy-<version> replace their
+// ../src/legacy and ../src/main counterparts for that version only.
+def mcOverlay = null
+if (project.hasProperty("mc")) {
+	def f = file("versions/${project.property('mc')}.properties")
+	if (!f.exists()) throw new GradleException("No legacy/versions/${project.property('mc')}.properties")
+	def p = new Properties(); f.withInputStream { p.load(it) }
+	p.each { k, v -> project.ext.set(k, v) }
+	mcOverlay = file("../src/legacy-${project.findProperty('legacy_overlay') ?: project.property('mc')}")
+}
+
 // Same mod version as the main build.
 def rootProps = new Properties()
 file("../gradle.properties").withInputStream { rootProps.load(it) }
@@ -13,22 +25,31 @@ base { archivesName = "blend-frames-fabric-${project.minecraft_version}" }
 def overlayJava = file("../src/legacy/java")
 def overlayRes = file("../src/legacy/resources")
 def replaced = { File overlay, e -> !e.isDirectory() && new File(overlay, e.relativePath.pathString).exists() }
-// Shared files that have no 1.21.11 counterpart at all.
+// Shared files that have no 1.21.x counterpart at all (plus legacy_drop from versions/<mc>.properties).
 def dropped = [
 	"dev/blendframes/compat/Gfx.java",
-]
+] + (project.findProperty("legacy_drop") ?: "").tokenize(",")*.trim()
+// Before 1.21.11, Mojang's mappings call Identifier "ResourceLocation".
+def renameFilter = { String line ->
+	project.findProperty("resource_location") == "true" ? line.replaceAll(/\bIdentifier\b/, "ResourceLocation") : line
+}
 
+def mcJava = mcOverlay != null ? new File(mcOverlay, "java") : file("../src/none")
+def mcRes = mcOverlay != null ? new File(mcOverlay, "resources") : file("../src/none")
 def mainSources = tasks.register("legacyMainSources", Sync) {
 	into(layout.buildDirectory.dir("src/main/java"))
 	from("../src/main/java") {
-		exclude { e -> replaced(overlayJava, e) || dropped.contains(e.relativePath.pathString) }
+		exclude { e -> replaced(overlayJava, e) || replaced(mcJava, e) || dropped.contains(e.relativePath.pathString) }
 	}
-	from(overlayJava)
+	from(overlayJava) { exclude { e -> replaced(mcJava, e) || dropped.contains(e.relativePath.pathString) } }
+	from(mcJava)
+	filter(renameFilter)
 }
 def mainResources = tasks.register("legacyMainResources", Sync) {
 	into(layout.buildDirectory.dir("src/main/resources"))
-	from("../src/main/resources") { exclude { e -> replaced(overlayRes, e) } }
-	from(overlayRes)
+	from("../src/main/resources") { exclude { e -> replaced(overlayRes, e) || replaced(mcRes, e) } }
+	from(overlayRes) { exclude { e -> replaced(mcRes, e) } }
+	from(mcRes)
 }
 sourceSets.main.java.srcDirs = [layout.buildDirectory.dir("src/main/java")]
 sourceSets.main.resources.srcDirs = [layout.buildDirectory.dir("src/main/resources")]
@@ -86,12 +107,15 @@ fabricApi {
 def overlayTest = file("../src/legacy/gametest")
 def gametestDropped = ["dev/blendframes/test/PerfCycle.java", "dev/blendframes/test/PerfProbe.java",
 	"dev/blendframes/test/ShowcaseCapture.java", "dev/blendframes/test/mixin/FrameBlenderProbeMixin.java"]
+def mcTestJava = mcOverlay != null ? new File(mcOverlay, "gametest/java") : file("../src/none")
 def testSources = tasks.register("legacyGametestSources", Sync) {
 	into(layout.buildDirectory.dir("src/gametest/java"))
 	from("../src/gametest/java") {
-		exclude { e -> replaced(new File(overlayTest, "java"), e) || gametestDropped.contains(e.relativePath.pathString) }
+		exclude { e -> replaced(new File(overlayTest, "java"), e) || replaced(mcTestJava, e) || gametestDropped.contains(e.relativePath.pathString) }
 	}
-	from(new File(overlayTest, "java"))
+	from(new File(overlayTest, "java")) { exclude { e -> replaced(mcTestJava, e) } }
+	from(mcTestJava)
+	filter(renameFilter)
 }
 def testResources = tasks.register("legacyGametestResources", Sync) {
 	into(layout.buildDirectory.dir("src/gametest/resources"))
