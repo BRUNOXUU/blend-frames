@@ -1,4 +1,8 @@
+![Blend Frames](docs/banner.gif)
+
 # Blend Frames
+
+![Without vs with Blend Frames](docs/comparison.gif)
 
 **Smoother motion for Minecraft 26.3 by inserting a generated frame between every two real frames.**
 

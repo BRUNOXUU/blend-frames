@@ -15,6 +15,7 @@ public class BlendFramesClientTest implements FabricClientGameTest {
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
+		if (ShowcaseCapture.ENABLED) return;
 		try (TestSingleplayerContext world = context.worldBuilder().create()) {
 			world.getConnection().waitForChunksRender();
 
@@ -271,7 +272,7 @@ public class BlendFramesClientTest implements FabricClientGameTest {
 		capture(context, "capture_" + fps + "fps_" + (reprojection ? "reprojecao" : "mistura"), fps * 2);
 	}
 
-	private static void capture(ClientGameTestContext context, String name, int cycles) {
+	static void capture(ClientGameTestContext context, String name, int cycles) {
 		java.nio.file.Path dir = java.nio.file.Path.of(name);
 		try {
 			java.nio.file.Files.createDirectories(dir);

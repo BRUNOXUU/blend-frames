@@ -43,6 +43,8 @@ public final class CameraSpin {
 	}
 
 	private static float movePitch = 15f;
+	/** Average pitch while turning (positive looks down). */
+	public static float basePitch = 10f;
 
 	/** Fly with a constant velocity (blocks/second) while looking at yaw/pitch. */
 	public static void startFly(Minecraft mc, float yaw, float pitch, Vec3 velocity) {
@@ -83,7 +85,7 @@ public final class CameraSpin {
 		}
 		float yaw = startYaw + degreesPerSecond * t;
 		// Also nod up and down so both screen axes are exercised.
-		float pitch = 10f + 12f * (float) Math.sin(t * 2.0);
+		float pitch = basePitch + 12f * (float) Math.sin(t * 2.0);
 		mc.player.setYRot(yaw);
 		mc.player.yRotO = yaw;
 		mc.player.setXRot(pitch);

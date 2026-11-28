@@ -1,8 +1,14 @@
-# Blend Frames
+![Blend Frames](https://raw.githubusercontent.com/BRUNOXUU/blend-frames/main/docs/banner.gif)
 
 **Smoother motion for Minecraft 26.3 by inserting a generated frame between every two real frames.**
 
-Blend Frames shows an in-between image after each rendered frame. It doubles (2x) or adds 50% (1.5x) to the number of frames that reach your screen, which mainly helps when your real FPS is below your monitor's refresh rate.
+- **2× or 1.5× frames on screen**, with camera reprojection so turning stays sharp.
+- Helps most when your real FPS is below your monitor's refresh rate.
+- Client-side, works with Sodium, Iris and Voxy.
+
+![Without vs with Blend Frames](https://raw.githubusercontent.com/BRUNOXUU/blend-frames/main/docs/comparison.gif)
+
+*Same moment recorded in game: left shows only the real frames, right shows what reaches your screen with Blend Frames 2×.*
 
 ## Features
 

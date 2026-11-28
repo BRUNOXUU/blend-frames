@@ -88,6 +88,20 @@ tasks.matching { it.name == "runClientGameTest" }.configureEach {
 	}
 }
 
+// -Pshowcase : only records frames for the Modrinth comparison GIF (ShowcaseCapture), in a normal world.
+// Extra -Pshowcase.<key>=value settings: seed, biome, fps, speed, hover.
+loom {
+	runs.matching { it.name == "clientGameTest" }.configureEach {
+		if (project.hasProperty("showcase")) {
+			vmArg "-Dblendframes.showcase=true"
+			["seed", "biome", "fps", "speed", "hover"].each { k ->
+				def v = project.findProperty("showcase." + k)
+				if (v != null) vmArg "-Dblendframes.showcase${k.capitalize()}=${v}"
+			}
+		}
+	}
+}
+
 // Ship the license inside the jar.
 jar { from("LICENSE") { rename { "LICENSE_blendframes" } } }
 

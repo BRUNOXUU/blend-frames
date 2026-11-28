@@ -6,7 +6,8 @@
 	"environment": "client",
 	"entrypoints": {
 		"fabric-client-gametest": [
-			"dev.blendframes.test.BlendFramesClientTest"
+			"dev.blendframes.test.BlendFramesClientTest",
+			"dev.blendframes.test.ShowcaseCapture"
 		]
 	},
 	"depends": {
