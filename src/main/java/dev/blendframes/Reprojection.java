@@ -81,7 +81,7 @@ final class Reprojection {
 		RenderTarget main = Minecraft.getInstance().gameRenderer.mainRenderTarget();
 		if (main.getColorTexture() == null || main.getDepthTexture() == null) return;
 		if (sceneSnapshot == null) {
-			sceneSnapshot = new TextureTarget("Blend Frames / Scene", main.width, main.height, GpuFormat.RGBA8_UNORM, GpuFormat.D32_FLOAT);
+			sceneSnapshot = dev.blendframes.compat.Gfx.colorDepthTarget("Blend Frames / Scene", main.width, main.height);
 		} else if (sceneSnapshot.width != main.width || sceneSnapshot.height != main.height) {
 			sceneSnapshot.resize(main.width, main.height);
 		}
@@ -187,7 +187,7 @@ final class Reprojection {
 	private static TextureTarget snapshot(int index, int width, int height) {
 		TextureTarget target = worldSnapshots[index];
 		if (target == null) {
-			target = new TextureTarget("Blend Frames / World " + index, width, height, GpuFormat.RGBA8_UNORM, null);
+			target = dev.blendframes.compat.Gfx.colorTarget("Blend Frames / World " + index, width, height);
 			worldSnapshots[index] = target;
 			previousSnapshotValid = false;
 		} else if (target.width != width || target.height != height) {

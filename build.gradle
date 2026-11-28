@@ -2,7 +2,56 @@ plugins {
 	id 'net.fabricmc.fabric-loom' version "${loom_version}"
 }
 
+// -Pmc=<version> builds for another Minecraft version, with the dependency versions from
+// versions/<version>.properties (gradle.properties holds the 26.3 defaults).
+if (project.hasProperty("mc")) {
+	def f = file("versions/${project.property('mc')}.properties")
+	if (!f.exists()) throw new GradleException("No versions/${project.property('mc')}.properties")
+	def p = new Properties(); f.withInputStream { p.load(it) }
+	p.each { k, v -> project.ext.set(k, v) }
+}
+
 base { archivesName = "blend-frames-fabric-${project.minecraft_version}" }
+
+// The code is written against 26.3's renderpearl API. Before 26.3 the same classes lived in
+// com.mojang.blaze3d, so for render_api=blaze3d the sources are copied with the packages renamed.
+if (project.findProperty("render_api") == "blaze3d") {
+	def renames = [
+		"com.mojang.renderpearl.api.GpuFormat"                    : "com.mojang.blaze3d.GpuFormat",
+		"com.mojang.renderpearl.api.buffers."                     : "com.mojang.blaze3d.buffers.",
+		"com.mojang.renderpearl.api.commands."                    : "com.mojang.blaze3d.systems.",
+		"com.mojang.renderpearl.api.device."                      : "com.mojang.blaze3d.systems.",
+		"com.mojang.renderpearl.api.pipeline.PrimitiveTopology"   : "com.mojang.blaze3d.PrimitiveTopology",
+		"com.mojang.renderpearl.api.pipeline.UniformType"         : "com.mojang.blaze3d.shaders.UniformType",
+		"com.mojang.renderpearl.api.pipeline."                    : "com.mojang.blaze3d.pipeline.",
+		"com.mojang.renderpearl.api.textures."                    : "com.mojang.blaze3d.textures.",
+	]
+	["main", "gametest"].each { setName ->
+		// Files in src/blaze3d/java replace their src/main/java counterparts as they are.
+		def overlay = file("src/blaze3d/java")
+		def task = tasks.register("${setName}Blaze3dSources", Sync) {
+			into(layout.buildDirectory.dir("blaze3dSrc/${setName}"))
+			from("src/${setName}/java") {
+				if (setName == "main") exclude { e -> !e.isDirectory() && new File(overlay, e.relativePath.pathString).exists() }
+				filter { String line ->
+					renames.each { from, to ->
+						line = line.replace(from, to).replace(from.replace('.', '/'), to.replace('.', '/'))
+					}
+					if (line.contains("com.mojang.renderpearl")) throw new GradleException("No blaze3d name for: ${line.trim()}")
+					line
+				}
+			}
+			if (setName == "main") from(overlay)
+		}
+		afterEvaluate {
+			def ss = sourceSets.findByName(setName)
+			if (ss != null) {
+				ss.java.srcDirs = [layout.buildDirectory.dir("blaze3dSrc/${setName}")]
+				tasks.named(ss.compileJavaTaskName) { dependsOn task }
+			}
+		}
+	}
+}
 
 repositories {
 	exclusiveContent {
@@ -16,8 +65,8 @@ dependencies {
 	compileOnly "maven.modrinth:sodium:${project.sodium_version}"
 	localRuntime "maven.modrinth:sodium:${project.sodium_version}"
 	localRuntime "maven.modrinth:sodium-extra:${project.sodium_extra_version}"
-	compileOnly "maven.modrinth:modmenu:21.0.0"
-	localRuntime "maven.modrinth:modmenu:21.0.0"
+	compileOnly "maven.modrinth:modmenu:${project.modmenu_version}"
+	localRuntime "maven.modrinth:modmenu:${project.modmenu_version}"
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
 	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
@@ -25,8 +74,10 @@ dependencies {
 
 processResources {
 	def version = project.version
+	def mcDep = project.findProperty("minecraft_dep") ?: "~${project.minecraft_version}"
 	inputs.property "version", version
-	filesMatching("fabric.mod.json") { expand "version": version }
+	inputs.property "minecraft_dep", mcDep
+	filesMatching("fabric.mod.json") { expand "version": version, "minecraft_dep": mcDep }
 }
 
 tasks.withType(JavaCompile).configureEach { it.options.release = 25 }
@@ -55,7 +106,7 @@ loom {
 	}
 }
 
-dependencies { gametestCompileOnly "maven.modrinth:modmenu:21.0.0" }
+dependencies { gametestCompileOnly "maven.modrinth:modmenu:${project.modmenu_version}" }
 
 // Optional compatibility runs with other render mods (jars copied into testlibs/, not shipped):
 //   -Pvoxy=official | -Pvoxy=fork   adds Voxy (official = OpenGL only, fork = has a Vulkan renderer)

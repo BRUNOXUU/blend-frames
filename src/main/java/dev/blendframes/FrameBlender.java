@@ -10,7 +10,6 @@ import com.mojang.renderpearl.api.device.GpuSurface;
 import com.mojang.renderpearl.api.device.SurfaceException;
 import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
-import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.UniformType;
@@ -20,6 +19,7 @@ import java.util.Optional;
 import java.util.concurrent.locks.LockSupport;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
+import dev.blendframes.compat.Gfx;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,14 +35,8 @@ public final class FrameBlender {
 		.withVertexShader("core/screenquad")
 		.withFragmentShader(Identifier.fromNamespaceAndPath("blendframes", "core/frame_blend"))
 		.withBindGroupLayout(
-			BindGroupLayout.builder()
-				.withUniform("ReprojectInfo", UniformType.UNIFORM_BUFFER)
-				.withUniform("PrevFinal", UniformType.COMBINED_IMAGE_SAMPLER)
-				.withUniform("CurFinal", UniformType.COMBINED_IMAGE_SAMPLER)
-				.withUniform("PrevWorld", UniformType.COMBINED_IMAGE_SAMPLER)
-				.withUniform("CurWorld", UniformType.COMBINED_IMAGE_SAMPLER)
-				.withUniform("CurScene", UniformType.COMBINED_IMAGE_SAMPLER)
-				.withUniform("HandDepth", UniformType.COMBINED_IMAGE_SAMPLER)
+			Gfx.samplers(BindGroupLayout.builder().withUniform("ReprojectInfo", UniformType.UNIFORM_BUFFER),
+				"PrevFinal", "CurFinal", "PrevWorld", "CurWorld", "CurScene", "HandDepth")
 				.build()
 		)
 		.withColorTargetState(ColorTargetState.DEFAULT)
@@ -240,8 +234,39 @@ public final class FrameBlender {
 	 * boundaries, where a checkpoint would otherwise present and the frontend refuses it.
 	 */
 	private static boolean renderPassOpen() {
-		return RenderSystem.getDevice().createCommandEncoder()
-			instanceof com.mojang.renderpearl.frontend.FrontendCommandEncoder frontend && frontend.isInRenderPass();
+		Object encoder = RenderSystem.getDevice().createCommandEncoder();
+		if (encoder.getClass() != passCheckClass) {
+			passCheckClass = encoder.getClass();
+			passCheck = findPassCheck(passCheckClass);
+		}
+		if (passCheck == null) return false;
+		try {
+			return (boolean) passCheck.invoke(encoder);
+		} catch (ReflectiveOperationException e) {
+			passCheck = null;
+			return false;
+		}
+	}
+
+	// isInRenderPass() is public on 26.3's frontend encoder and protected on older CommandEncoders,
+	// so it is looked up once per encoder class. Minecraft 26.x ships unobfuscated, so the name holds.
+	private static Class<?> passCheckClass;
+	private static java.lang.reflect.@Nullable Method passCheck;
+
+	private static java.lang.reflect.@Nullable Method findPassCheck(Class<?> type) {
+		for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+			try {
+				java.lang.reflect.Method m = c.getDeclaredMethod("isInRenderPass");
+				if (m.getReturnType() != boolean.class) continue;
+				m.setAccessible(true);
+				return m;
+			} catch (NoSuchMethodException ignored) {
+			} catch (RuntimeException e) {
+				LOGGER.warn("Cannot read the render pass state; presenting at checkpoints anyway", e);
+				return null;
+			}
+		}
+		return null;
 	}
 
 	public static void presentPending(GpuSurface surface) {
@@ -306,9 +331,9 @@ public final class FrameBlender {
 	}
 
 	private static boolean drawBlend(CommandEncoder encoder, GpuTextureView prev, GpuTextureView cur) {
-		CompiledRenderPipeline pipeline;
+		Object pipeline;
 		try {
-			pipeline = RenderSystem.getCompiledPipelineNullable(PIPELINE);
+			pipeline = Gfx.compile(PIPELINE);
 		} catch (RuntimeException e) {
 			pipeline = null;
 		}
@@ -326,14 +351,14 @@ public final class FrameBlender {
 		var nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
 		var linear = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
 		try (RenderPass pass = encoder.createRenderPass(() -> "Blend Frames", blendFrame.getColorTextureView(), Optional.empty())) {
-			pass.setPipeline(pipeline);
+			Gfx.setPipeline(pass, PIPELINE, pipeline);
 			pass.setUniform("ReprojectInfo", buffer);
-			pass.setUniform("PrevFinal", prev, nearest);
-			pass.setUniform("CurFinal", cur, nearest);
-			pass.setUniform("PrevWorld", prevWorld, linear);
-			pass.setUniform("CurWorld", curWorld, linear);
-			pass.setUniform("CurScene", scene != null ? scene.getColorTextureView() : cur, nearest);
-			pass.setUniform("HandDepth", scene != null ? scene.getDepthTextureView()
+			Gfx.bindSampler(pass, "PrevFinal", prev, nearest);
+			Gfx.bindSampler(pass, "CurFinal", cur, nearest);
+			Gfx.bindSampler(pass, "PrevWorld", prevWorld, linear);
+			Gfx.bindSampler(pass, "CurWorld", curWorld, linear);
+			Gfx.bindSampler(pass, "CurScene", scene != null ? scene.getColorTextureView() : cur, nearest);
+			Gfx.bindSampler(pass, "HandDepth", scene != null ? scene.getDepthTextureView()
 				: Minecraft.getInstance().gameRenderer.mainRenderTarget().getDepthTextureView(), nearest);
 			pass.draw(3, 1, 0, 0);
 		}
@@ -343,8 +368,8 @@ public final class FrameBlender {
 
 	private static void ensureTargets(int width, int height) {
 		if (prevFrame == null) {
-			prevFrame = new TextureTarget("Blend Frames / Previous", width, height, GpuFormat.RGBA8_UNORM, null);
-			blendFrame = new TextureTarget("Blend Frames / Blended", width, height, GpuFormat.RGBA8_UNORM, null);
+			prevFrame = Gfx.colorTarget("Blend Frames / Previous", width, height);
+			blendFrame = Gfx.colorTarget("Blend Frames / Blended", width, height);
 			prevValid = false;
 		} else if (prevFrame.width != width || prevFrame.height != height) {
 			prevFrame.resize(width, height);

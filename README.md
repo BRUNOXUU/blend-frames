@@ -4,7 +4,7 @@
 
 ![Without vs with Blend Frames](docs/comparison.gif)
 
-**Smoother motion for Minecraft 26.3 by inserting a generated frame between every two real frames.**
+**Smoother motion for Minecraft 26.2 and 26.3 by inserting a generated frame between every two real frames.**
 
 A client-side Fabric mod. Blend Frames shows a blended in-between image after each rendered frame, doubling (2x) or adding 50% (1.5x) to the frames that reach your screen. It mainly helps when your real FPS is below your monitor's refresh rate.
 
@@ -26,7 +26,7 @@ Frame blending makes motion look more continuous; it does **not** add real FPS. 
 
 ## Requirements
 
-- Minecraft 26.3, Fabric Loader 0.20.1+, Fabric API, Java 25
+- Minecraft 26.3 or 26.2, Fabric Loader 0.20.1+, Fabric API, Java 25
 - Optional: Sodium, Sodium Extra, Mod Menu
 
 ## Building
@@ -35,7 +35,7 @@ Frame blending makes motion look more continuous; it does **not** add real FPS. 
 ./gradlew build
 ```
 
-The jar is written to `build/libs/`.
+The jar is written to `build/libs/`. For Minecraft 26.2: `./gradlew build -Pmc=26.2` (dependency versions in `versions/`).
 
 ## Author
 
