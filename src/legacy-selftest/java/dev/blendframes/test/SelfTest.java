@@ -92,6 +92,7 @@ public class SelfTest implements ClientModInitializer {
 		lowFpsRun(20, false);
 		onClient(mc -> BlendConfig.reprojection = true);
 		lowFpsRun(20, true);
+		uncappedRun();
 		onClient(mc -> {
 			mc.options.framerateLimit().set(120);
 			return null;
@@ -230,6 +231,68 @@ public class SelfTest implements ClientModInitializer {
 		}
 		LOGGER.info("RESULT capture {}: {} of {} generated frames identical to the real frame", name, same, compared);
 		check(compared > 0 && same * 2 < compared, "generated frames are copies of the real frame in " + name);
+	}
+
+	/**
+	 * Uncapped, the held frame becomes due while the next frame is being drawn, so it is presented
+	 * from a checkpoint with one of the game's targets bound. That present must go to the window and
+	 * leave the game's frame alone: consecutive real frames of a turning camera must differ.
+	 */
+	private static void uncappedRun() throws Exception {
+		onClient(mc -> {
+			mc.options.framerateLimit().set(260);
+			BlendConfig.mode = BlendMode.X2;
+			CameraSpin.start(mc, 90f);
+			FrameBlender.verifyPresents = true;
+			return null;
+		});
+		waitTicks(40);
+		long midStart = onClient(mc -> FrameBlender.midFramePresents);
+		long verifiedStart = onClient(mc -> FrameBlender.verifiedPresents);
+		long mismatchStart = onClient(mc -> FrameBlender.presentMismatches);
+		Path dir = Path.of("capture_uncapped_real");
+		Files.createDirectories(dir);
+		int frames = 30;
+		int[] n = {0};
+		onClient(mc -> FrameBlender.captureHook = (blended, realFrame) -> {
+			if (n[0] >= frames) return;
+			saveTarget(realFrame, dir.resolve(String.format("real_%04d.png", n[0]++)));
+		});
+		waitFor(mc -> n[0] >= frames, 400);
+		onClient(mc -> {
+			FrameBlender.captureHook = null;
+			CameraSpin.stop();
+			return null;
+		});
+		waitTicks(10);
+		long mid = onClient(mc -> FrameBlender.midFramePresents) - midStart;
+		long verified = onClient(mc -> FrameBlender.verifiedPresents) - verifiedStart;
+		long mismatches = onClient(mc -> FrameBlender.presentMismatches) - mismatchStart;
+		onClient(mc -> FrameBlender.verifyPresents = false);
+		LOGGER.info("RESULT uncapped presents: verified={} wrongInWindow={}", verified, mismatches);
+		check(verified > 0 && mismatches == 0, "presented frames did not reach the window (" + mismatches + " of " + verified + ")");
+		int same = 0;
+		int compared = 0;
+		for (int k = 1; k < n[0]; k++) {
+			java.awt.image.BufferedImage a = javax.imageio.ImageIO.read(dir.resolve(String.format("real_%04d.png", k - 1)).toFile());
+			java.awt.image.BufferedImage b = javax.imageio.ImageIO.read(dir.resolve(String.format("real_%04d.png", k)).toFile());
+			if (a == null || b == null) continue;
+			compared++;
+			if (sameImage(a, b)) same++;
+		}
+		LOGGER.info("RESULT uncapped: midFramePresents={} consecutiveRealFramesIdentical={} of {}", mid, same, compared);
+		check(mid > 0, "uncapped run should present held frames in the middle of the next frame");
+		check(compared > 0 && same * 4 < compared, "held-frame presents overwrite the game's frame (consecutive real frames identical)");
+	}
+
+	private static boolean sameImage(java.awt.image.BufferedImage a, java.awt.image.BufferedImage b) {
+		if (a.getWidth() != b.getWidth() || a.getHeight() != b.getHeight()) return false;
+		for (int y = 0; y < a.getHeight(); y += 2) {
+			for (int x = 0; x < a.getWidth(); x += 2) {
+				if (a.getRGB(x, y) != b.getRGB(x, y)) return false;
+			}
+		}
+		return true;
 	}
 
 	private static void saveTarget(com.mojang.blaze3d.pipeline.RenderTarget target, Path file) {

@@ -16,7 +16,11 @@ public class BlendFramesClientTest implements FabricClientGameTest {
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
-		context.runOnClient(mc -> mc.options.getSoundSourceOptionInstance(net.minecraft.sounds.SoundSource.MASTER).set(0.0));
+		context.runOnClient(mc -> {
+			mc.options.getSoundSourceOptionInstance(net.minecraft.sounds.SoundSource.MASTER).set(0.0);
+			// The test gives no input for long stretches; keep the AFK frame limiter out of the measurements.
+			mc.options.inactivityFpsLimit().set(net.minecraft.client.InactivityFpsLimit.MINIMIZED);
+		});
 		try (TestSingleplayerContext world = context.worldBuilder().create()) {
 			world.getClientWorld().waitForChunksRender();
 
@@ -64,6 +68,8 @@ public class BlendFramesClientTest implements FabricClientGameTest {
 
 			keybindTest(context);
 			autoModeTest(context);
+			// Last in the world: after it the test harness can fall behind and run one frame per tick.
+			uncappedRun(context);
 		}
 
 		context.setScreen(() -> new VideoSettingsScreen(null, net.minecraft.client.Minecraft.getInstance(), net.minecraft.client.Minecraft.getInstance().options));
@@ -255,6 +261,73 @@ public class BlendFramesClientTest implements FabricClientGameTest {
 		check(share < 0 || (share > 0.3 && share < 0.7), "low-fps pacing far from even at " + fps + " fps: " + share);
 
 		capture(context, "capture_" + fps + "fps_" + (reprojection ? "reprojecao" : "mistura"), fps * 2);
+	}
+
+	/**
+	 * Uncapped, the held frame becomes due while the next frame is being drawn, so it is presented
+	 * from a checkpoint with one of the game's targets bound. That present must go to the window and
+	 * leave the game's frame alone: consecutive real frames of a turning camera must differ.
+	 */
+	private static void uncappedRun(ClientGameTestContext context) {
+		context.runOnClient(mc -> {
+			mc.options.framerateLimit().set(260);
+			BlendConfig.mode = BlendMode.X2;
+			CameraSpin.start(mc, 90f);
+			FrameBlender.verifyPresents = true;
+		});
+		context.waitTicks(40);
+		long midStart = context.computeOnClient(mc -> FrameBlender.midFramePresents);
+		long verifiedStart = context.computeOnClient(mc -> FrameBlender.verifiedPresents);
+		long mismatchStart = context.computeOnClient(mc -> FrameBlender.presentMismatches);
+		java.nio.file.Path dir = java.nio.file.Path.of("capture_uncapped_real");
+		try {
+			java.nio.file.Files.createDirectories(dir);
+		} catch (java.io.IOException e) {
+			throw new RuntimeException(e);
+		}
+		int frames = 30;
+		int[] n = {0};
+		context.runOnClient(mc -> FrameBlender.captureHook = (blended, realFrame) -> {
+			if (n[0] >= frames) return;
+			save(realFrame, dir.resolve(String.format("real_%04d.png", n[0]++)));
+		});
+		context.waitFor(mc -> n[0] >= frames, 400);
+		context.runOnClient(mc -> {
+			FrameBlender.captureHook = null;
+			CameraSpin.stop();
+		});
+		context.waitTicks(10);
+		long mid = context.computeOnClient(mc -> FrameBlender.midFramePresents) - midStart;
+		long verified = context.computeOnClient(mc -> FrameBlender.verifiedPresents) - verifiedStart;
+		long mismatches = context.computeOnClient(mc -> FrameBlender.presentMismatches) - mismatchStart;
+		context.runOnClient(mc -> FrameBlender.verifyPresents = false);
+		LOGGER.info("RESULT uncapped presents: verified={} wrongInWindow={}", verified, mismatches);
+		check(verified > 0 && mismatches == 0, "presented frames did not reach the window (" + mismatches + " of " + verified + ")");
+		int same = 0;
+		int compared = 0;
+		for (int k = 1; k < n[0]; k++) {
+			try {
+				java.awt.image.BufferedImage a = javax.imageio.ImageIO.read(dir.resolve(String.format("real_%04d.png", k - 1)).toFile());
+				java.awt.image.BufferedImage b = javax.imageio.ImageIO.read(dir.resolve(String.format("real_%04d.png", k)).toFile());
+				if (a == null || b == null) continue;
+				compared++;
+				boolean equal = a.getWidth() == b.getWidth() && a.getHeight() == b.getHeight();
+				for (int y = 0; equal && y < a.getHeight(); y += 2) {
+					for (int x = 0; x < a.getWidth(); x += 2) {
+						if (a.getRGB(x, y) != b.getRGB(x, y)) {
+							equal = false;
+							break;
+						}
+					}
+				}
+				if (equal) same++;
+			} catch (java.io.IOException e) {
+				// still being written; skip
+			}
+		}
+		LOGGER.info("RESULT uncapped: midFramePresents={} consecutiveRealFramesIdentical={} of {}", mid, same, compared);
+		check(mid > 0, "uncapped run should present held frames in the middle of the next frame");
+		check(compared > 0 && same * 4 < compared, "held-frame presents overwrite the game's frame (consecutive real frames identical)");
 	}
 
 	static void capture(ClientGameTestContext context, String name, int cycles) {

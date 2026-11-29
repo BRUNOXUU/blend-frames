@@ -64,8 +64,6 @@ final class Reprojection {
 		if (main.getColorTextureId() <= 0) return;
 		TextureTarget snapshot = snapshot(current, main.width, main.height);
 		FrameBlender.copy(main, snapshot, false);
-		// The game keeps drawing into the main target right after this.
-		main.bindWrite(false);
 		currentSnapshotValid = true;
 	}
 
@@ -83,7 +81,6 @@ final class Reprojection {
 			Targets.resize(sceneSnapshot, main.width, main.height);
 		}
 		FrameBlender.copy(main, sceneSnapshot, true);
-		main.bindWrite(false);
 		sceneValid = true;
 		handDepthValid = handInMainDepth;
 	}

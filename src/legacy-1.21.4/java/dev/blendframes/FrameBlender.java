@@ -74,6 +74,12 @@ public final class FrameBlender {
 	public static long blendedFramesShown;
 	public static long heldFramesShown;
 	public static long realFrames;
+	/** Held frames presented while the game had one of its own render targets bound (for tests). */
+	public static long midFramePresents;
+	/** Test only: check that every present really reaches the window's back buffer. */
+	public static volatile boolean verifyPresents;
+	public static long verifiedPresents;
+	public static long presentMismatches;
 	/** Frames per second over the last full second, for the HUD. */
 	public static volatile int generatedPerSecond;
 	public static volatile int realPerSecond;
@@ -193,7 +199,7 @@ public final class FrameBlender {
 		}
 		if (insert) {
 			if (captureHook != null) captureHook.accept(blendFrame, main);
-			blendFrame.blitToScreen(windowWidth, windowHeight);
+			presentToScreen(blendFrame, windowWidth, windowHeight);
 			PACER.markBlendPresent(previousFrameBlended);
 			lastFrameBlended = true;
 			pendingPresent = true;
@@ -231,25 +237,54 @@ public final class FrameBlender {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (GLFW.glfwGetWindowAttrib(minecraft.getWindow().getWindow(), GLFW.GLFW_ICONIFIED) != 0) return;
 
-		// Whatever target the game is drawing into right now is bound again afterwards.
-		int drawFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-		int readFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
-		int[] viewport = new int[4];
-		GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewport);
-		prevFrame.blitToScreen(minecraft.getWindow().getWidth(), minecraft.getWindow().getHeight());
+		if (GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING) != 0) midFramePresents++;
+		presentToScreen(prevFrame, minecraft.getWindow().getWidth(), minecraft.getWindow().getHeight());
 		PACER.markHeldPresent();
 		long presentStart = System.nanoTime();
 		GLFW.glfwSwapBuffers(minecraft.getWindow().getWindow());
 		heldFramesShown++;
-		GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawFramebuffer);
-		GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFramebuffer);
-		GlStateManager._viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
 		// With VSync off, a swap that blocks means the GPU is the bottleneck: the driver already
 		// holds as many frames as it allows. With VSync on, waiting is normal.
 		long presentEnd = System.nanoTime();
 		if (presentEnd - presentStart > SATURATION_BLOCK_NS && !minecraft.options.enableVsync().get()) {
 			onGpuSaturated(presentEnd);
 		}
+	}
+
+	/**
+	 * Copies a frame to the window's back buffer. Vanilla's blitToScreen draws into whatever
+	 * framebuffer is bound, which in the middle of a frame is the game's own target, so the window
+	 * framebuffer is bound explicitly here and the game's bindings (and scissor test) are restored.
+	 */
+	private static void presentToScreen(RenderTarget frame, int windowWidth, int windowHeight) {
+		int drawFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+		int readFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+		boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+		if (scissor) GlStateManager._disableScissorTest();
+		GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, frame.frameBufferId);
+		GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0);
+		boolean sameSize = frame.width == windowWidth && frame.height == windowHeight;
+		GlStateManager._glBlitFrameBuffer(0, 0, frame.width, frame.height, 0, 0, windowWidth, windowHeight,
+			GL11.GL_COLOR_BUFFER_BIT, sameSize ? GL11.GL_NEAREST : GL11.GL_LINEAR);
+		if (verifyPresents && sameSize) verifyPresent(frame);
+		GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFramebuffer);
+		GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawFramebuffer);
+		if (scissor) GlStateManager._enableScissorTest();
+	}
+
+	/** Test only: the window's back buffer must now hold exactly this frame (a few pixels are compared). */
+	private static void verifyPresent(RenderTarget frame) {
+		int x = frame.width / 2 - 8;
+		int y = frame.height / 2 - 8;
+		java.nio.ByteBuffer expected = org.lwjgl.BufferUtils.createByteBuffer(16 * 16 * 4);
+		java.nio.ByteBuffer actual = org.lwjgl.BufferUtils.createByteBuffer(16 * 16 * 4);
+		GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, frame.frameBufferId);
+		GL11.glReadPixels(x, y, 16, 16, GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, expected);
+		GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
+		GL11.glReadBuffer(GL11.GL_BACK);
+		GL11.glReadPixels(x, y, 16, 16, GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, actual);
+		verifiedPresents++;
+		if (!expected.equals(actual)) presentMismatches++;
 	}
 
 	private static void countSecond(boolean generated) {
@@ -270,11 +305,17 @@ public final class FrameBlender {
 
 	/** Copies the color (and optionally depth) image of one render target into another of the same size. */
 	static void copy(RenderTarget from, RenderTarget to, boolean depth) {
+		int drawFramebuffer = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+		int readFramebuffer = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+		boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+		if (scissor) GlStateManager._disableScissorTest();
 		GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, from.frameBufferId);
 		GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, to.frameBufferId);
 		GlStateManager._glBlitFrameBuffer(0, 0, from.width, from.height, 0, 0, to.width, to.height,
 			GL11.GL_COLOR_BUFFER_BIT | (depth ? GL11.GL_DEPTH_BUFFER_BIT : 0), GL11.GL_NEAREST);
-		GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+		GlStateManager._glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFramebuffer);
+		GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawFramebuffer);
+		if (scissor) GlStateManager._enableScissorTest();
 	}
 
 	private static boolean drawBlend(RenderTarget prev, RenderTarget cur) {
