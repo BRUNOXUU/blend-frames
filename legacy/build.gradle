@@ -5,13 +5,14 @@ plugins {
 // -Pmc=<version> builds for another 1.21.x, with the versions from legacy/versions/<version>.properties
 // (gradle.properties here holds the 1.21.11 defaults). Files in ../src/legacy-<version> replace their
 // ../src/legacy and ../src/main counterparts for that version only.
-def mcOverlay = null
+// legacy_overlay may list several overlays, later ones winning (e.g. "1.21.4,1.21.1").
+def mcOverlays = []
 if (project.hasProperty("mc")) {
 	def f = file("versions/${project.property('mc')}.properties")
 	if (!f.exists()) throw new GradleException("No legacy/versions/${project.property('mc')}.properties")
 	def p = new Properties(); f.withInputStream { p.load(it) }
 	p.each { k, v -> project.ext.set(k, v) }
-	mcOverlay = file("../src/legacy-${project.findProperty('legacy_overlay') ?: project.property('mc')}")
+	mcOverlays = (project.findProperty('legacy_overlay') ?: project.property('mc')).tokenize(",")*.trim().collect { file("../src/legacy-${it}") }
 }
 
 // Same mod version as the main build.
@@ -34,22 +35,28 @@ def renameFilter = { String line ->
 	project.findProperty("resource_location") == "true" ? line.replaceAll(/\bIdentifier\b/, "ResourceLocation") : line
 }
 
-def mcJava = mcOverlay != null ? new File(mcOverlay, "java") : file("../src/none")
-def mcRes = mcOverlay != null ? new File(mcOverlay, "resources") : file("../src/none")
+def mcJavas = mcOverlays.collect { new File(it, "java") }
+def mcRess = mcOverlays.collect { new File(it, "resources") }
+// True when a later layer (from index `from` on) has its own copy of this file.
+def replacedLater = { List<File> dirs, int from, e -> dirs.drop(from).any { replaced(it, e) } }
 def mainSources = tasks.register("legacyMainSources", Sync) {
 	into(layout.buildDirectory.dir("src/main/java"))
 	from("../src/main/java") {
-		exclude { e -> replaced(overlayJava, e) || replaced(mcJava, e) || dropped.contains(e.relativePath.pathString) }
+		exclude { e -> replaced(overlayJava, e) || replacedLater(mcJavas, 0, e) || dropped.contains(e.relativePath.pathString) }
 	}
-	from(overlayJava) { exclude { e -> replaced(mcJava, e) || dropped.contains(e.relativePath.pathString) } }
-	from(mcJava)
+	from(overlayJava) { exclude { e -> replacedLater(mcJavas, 0, e) || dropped.contains(e.relativePath.pathString) } }
+	mcJavas.eachWithIndex { dir, i ->
+		from(dir) { exclude { e -> replacedLater(mcJavas, i + 1, e) || dropped.contains(e.relativePath.pathString) } }
+	}
 	filter(renameFilter)
 }
 def mainResources = tasks.register("legacyMainResources", Sync) {
 	into(layout.buildDirectory.dir("src/main/resources"))
-	from("../src/main/resources") { exclude { e -> replaced(overlayRes, e) || replaced(mcRes, e) } }
-	from(overlayRes) { exclude { e -> replaced(mcRes, e) } }
-	from(mcRes)
+	from("../src/main/resources") { exclude { e -> replaced(overlayRes, e) || replacedLater(mcRess, 0, e) } }
+	from(overlayRes) { exclude { e -> replacedLater(mcRess, 0, e) } }
+	mcRess.eachWithIndex { dir, i ->
+		from(dir) { exclude { e -> replacedLater(mcRess, i + 1, e) } }
+	}
 }
 sourceSets.main.java.srcDirs = [layout.buildDirectory.dir("src/main/java")]
 sourceSets.main.resources.srcDirs = [layout.buildDirectory.dir("src/main/resources")]
@@ -95,32 +102,65 @@ jar { from("../LICENSE") { rename { "LICENSE_blendframes" } } }
 
 // Client game test: ./gradlew -p legacy runClientGameTest
 // Uses ../src/gametest, with files from ../src/legacy/gametest replacing their counterparts.
-fabricApi {
-	configureTests {
-		createSourceSet = true
-		modId = "blendframes-test"
-		enableGameTests = false
-		enableClientGameTests = true
-		eula = true
+// Before 1.21.4 Fabric API has no client game test module: versions with selftest=true get a
+// self-driving test mod instead (../src/legacy-selftest), run with ./gradlew -p legacy runSelftest -Pmc=...
+def useSelftest = project.findProperty("selftest") == "true"
+if (!useSelftest) {
+	fabricApi {
+		configureTests {
+			createSourceSet = true
+			modId = "blendframes-test"
+			enableGameTests = false
+			enableClientGameTests = true
+			eula = true
+		}
+	}
+} else {
+	sourceSets {
+		gametest {
+			compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
+			runtimeClasspath += sourceSets.main.runtimeClasspath + sourceSets.main.output
+		}
+	}
+	loom {
+		createRemapConfigurations(sourceSets.gametest)
+		mods {
+			blendframes { sourceSet sourceSets.main }
+			"blendframes-test" { sourceSet sourceSets.gametest }
+		}
+		runs {
+			selftest {
+				client()
+				source sourceSets.gametest
+				runDir "build/run/selftest"
+				vmArg "-Dblendframes.selftest=true"
+				ideConfigGenerated false
+			}
+		}
 	}
 }
 def overlayTest = file("../src/legacy/gametest")
 def gametestDropped = ["dev/blendframes/test/PerfCycle.java", "dev/blendframes/test/PerfProbe.java",
-	"dev/blendframes/test/ShowcaseCapture.java", "dev/blendframes/test/mixin/FrameBlenderProbeMixin.java"]
-def mcTestJava = mcOverlay != null ? new File(mcOverlay, "gametest/java") : file("../src/none")
+	"dev/blendframes/test/ShowcaseCapture.java", "dev/blendframes/test/mixin/FrameBlenderProbeMixin.java"] +
+	(useSelftest ? ["dev/blendframes/test/BlendFramesClientTest.java"] : [])
+def mcTestJavas = (useSelftest ? [file("../src/legacy-selftest/java")] : []) + mcOverlays.collect { new File(it, "gametest/java") }
 def testSources = tasks.register("legacyGametestSources", Sync) {
 	into(layout.buildDirectory.dir("src/gametest/java"))
 	from("../src/gametest/java") {
-		exclude { e -> replaced(new File(overlayTest, "java"), e) || replaced(mcTestJava, e) || gametestDropped.contains(e.relativePath.pathString) }
+		exclude { e -> replaced(new File(overlayTest, "java"), e) || replacedLater(mcTestJavas, 0, e) || gametestDropped.contains(e.relativePath.pathString) }
 	}
-	from(new File(overlayTest, "java")) { exclude { e -> replaced(mcTestJava, e) } }
-	from(mcTestJava)
+	from(new File(overlayTest, "java")) { exclude { e -> replacedLater(mcTestJavas, 0, e) || gametestDropped.contains(e.relativePath.pathString) } }
+	mcTestJavas.eachWithIndex { dir, i ->
+		from(dir) { exclude { e -> replacedLater(mcTestJavas, i + 1, e) || gametestDropped.contains(e.relativePath.pathString) } }
+	}
 	filter(renameFilter)
 }
 def testResources = tasks.register("legacyGametestResources", Sync) {
 	into(layout.buildDirectory.dir("src/gametest/resources"))
-	from("../src/gametest/resources") { exclude { e -> replaced(new File(overlayTest, "resources"), e) } }
-	from(new File(overlayTest, "resources"))
+	def selftestRes = useSelftest ? file("../src/legacy-selftest/resources") : file("../src/none")
+	from("../src/gametest/resources") { exclude { e -> replaced(new File(overlayTest, "resources"), e) || replaced(selftestRes, e) } }
+	from(new File(overlayTest, "resources")) { exclude { e -> replaced(selftestRes, e) } }
+	from(selftestRes)
 }
 afterEvaluate {
 	sourceSets.gametest.java.srcDirs = [layout.buildDirectory.dir("src/gametest/java")]

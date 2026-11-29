@@ -13,7 +13,7 @@ uniform sampler2D CurFinal;   // current real frame as shown (with HUD)
 uniform sampler2D PrevWorld;  // previous frame, world only (before hand/HUD)
 uniform sampler2D CurWorld;   // current frame, world only (before hand/HUD)
 uniform sampler2D CurScene;   // current frame after the hand, before the GUI
-uniform sampler2D HandDepth;  // depth after the hand pass: non-zero only on the hand
+uniform sampler2D HandDepth;  // depth after the hand pass: below 1 (the clear value on 1.21.x) only on the hand
 
 in vec2 texCoord;
 
@@ -44,7 +44,7 @@ void main() {
     }
 
     // The hand: exact mask from the hand depth pass. Shown as rendered, never warped.
-    if (Params.z > 0.5 && texture(HandDepth, texCoord).r > 0.0) {
+    if (Params.z > 0.5 && texture(HandDepth, texCoord).r < 1.0) {
         fragColor = vec4(curFinal, 1.0);
         return;
     }

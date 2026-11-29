@@ -1,0 +1,14 @@
+{
+	"required": true,
+	"package": "dev.blendframes.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"client": [
+		"MinecraftMixin",
+		"VideoSettingsScreenMixin",
+		"GameRendererMixin",
+		"FramerateLimiterAccessor"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

@@ -294,6 +294,7 @@ public class BlendFramesClientTest implements FabricClientGameTest {
 		});
 		context.waitTicks(10); // let pending readbacks finish writing
 		LOGGER.info("RESULT capture {}: {} cycles saved to {}", name, n[0], dir.toAbsolutePath());
+		checkGeneratedFramesDiffer(dir, n[0], name);
 	}
 
 	private static void save(com.mojang.blaze3d.pipeline.RenderTarget target, java.nio.file.Path file) {
@@ -314,6 +315,34 @@ public class BlendFramesClientTest implements FabricClientGameTest {
 		context.getInput().holdKeyFor(options -> options.keyLeft, 40);
 		long[] end = context.computeOnClient(mc -> new long[]{FrameBlender.blendedFramesShown, FrameBlender.heldFramesShown, FrameBlender.realFrames});
 		return new long[]{end[0] - start[0], end[1] - start[1], end[2] - start[2]};
+	}
+
+	/** While the camera turns, a generated frame must differ from the real frame shown after it. */
+	private static void checkGeneratedFramesDiffer(java.nio.file.Path dir, int cycles, String name) {
+		int same = 0;
+		int compared = 0;
+		for (int k = 0; k < cycles; k++) {
+			try {
+				java.awt.image.BufferedImage a = javax.imageio.ImageIO.read(dir.resolve(String.format("seq_%04d.png", k * 2)).toFile());
+				java.awt.image.BufferedImage b = javax.imageio.ImageIO.read(dir.resolve(String.format("seq_%04d.png", k * 2 + 1)).toFile());
+				if (a == null || b == null) continue;
+				compared++;
+				boolean equal = a.getWidth() == b.getWidth() && a.getHeight() == b.getHeight();
+				for (int y = 0; equal && y < a.getHeight(); y += 2) {
+					for (int x = 0; x < a.getWidth(); x += 2) {
+						if (a.getRGB(x, y) != b.getRGB(x, y)) {
+							equal = false;
+							break;
+						}
+					}
+				}
+				if (equal) same++;
+			} catch (java.io.IOException e) {
+				// a readback still being written; skip it
+			}
+		}
+		LOGGER.info("RESULT capture {}: {} of {} generated frames identical to the real frame", name, same, compared);
+		check(compared > 0 && same * 2 < compared, "generated frames are copies of the real frame in " + name);
 	}
 
 	private static void check(boolean condition, String message) {

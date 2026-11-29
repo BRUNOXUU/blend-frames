@@ -1,6 +1,6 @@
 ![Blend Frames](https://raw.githubusercontent.com/BRUNOXUU/blend-frames/main/docs/banner.gif)
 
-**Smoother motion for Minecraft 1.21.5 – 1.21.11, 26.2 and 26.3 by inserting a generated frame between every two real frames.**
+**Smoother motion for Minecraft 1.21 – 1.21.11, 26.2 and 26.3 by inserting a generated frame between every two real frames.**
 
 - **2× or 1.5× frames on screen**, with camera reprojection so turning stays sharp.
 - Helps most when your real FPS is below your monitor's refresh rate.
@@ -31,18 +31,18 @@ Frame blending makes motion look more continuous; it does **not** add real FPS. 
 
 ## Compatibility
 
-Available for Minecraft 26.3, 26.2 and 1.21.5 – 1.21.11. Tested with Sodium 0.9.2 (0.8.14 on 1.21.11, 0.7.3 on 1.21.6 – 1.21.10, 0.6.13 on 1.21.5), Sodium Extra 0.9.4 / 0.9.5, Iris 1.11.7 (with and without the BSL shader pack), Voxy 0.2.20 (OpenGL and a Vulkan fork) and Mod Menu 21, on both the OpenGL and Vulkan backends.
+Available for Minecraft 26.3, 26.2 and 1.21 – 1.21.11. Tested with Sodium 0.9.2 (0.8.14 on 1.21.11, 0.7.3 on 1.21.6 – 1.21.10, 0.6.13 on 1.21 – 1.21.5), Sodium Extra 0.9.4 / 0.9.5, Iris 1.11.7 (with and without the BSL shader pack), Voxy 0.2.20 (OpenGL and a Vulkan fork) and Mod Menu 21, on both the OpenGL and Vulkan backends.
 
 - **Required:** Fabric Loader 0.20.1+, Fabric API.
 - **Optional:** Sodium (settings tab), Sodium Extra (FPS counter), Mod Menu (settings screen).
-- On 1.21.5 – 1.21.10 Sodium 0.6 / 0.7 has no settings tab support: use Mod Menu or F8 there.
+- On 1.21 – 1.21.10 Sodium 0.6 / 0.7 has no settings tab support: use Mod Menu or F8 there.
 - **Client-side only:** you can join any server with it.
 
 ---
 
 ## Português
 
-**Movimento mais suave no Minecraft 1.21.5 a 1.21.11, 26.2 e 26.3, gerando um frame entre cada dois frames reais.**
+**Movimento mais suave no Minecraft 1.21 a 1.21.11, 26.2 e 26.3, gerando um frame entre cada dois frames reais.**
 
 - **Geração de frames 2x ou 1.5x**, com o ritmo equilibrado: cada frame fica metade do tempo na tela.
 - **Reprojeção de câmera:** ao girar a câmera, o cenário aparece uma vez só, sem imagem dupla. A mão e o HUD ficam parados e nítidos.
