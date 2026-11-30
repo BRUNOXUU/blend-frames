@@ -5,5 +5,3 @@
 - 1.21.5 – 1.21.8: the shader is compiled only after the game has finished loading, and GPU timestamps work on the OpenGL 3.2 context.
 
 Sodium 0.6 / 0.7 can't host a settings tab, so open the settings from Mod Menu (Mods > Blend Frames > gear) or use F8.
-
-Tested on 1.21.5 and 1.21.8 with the full automated client test (pacing, 2x / 1.5x counts, reprojection, keybind, auto mode, Mod Menu).

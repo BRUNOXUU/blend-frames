@@ -35,7 +35,7 @@ Frame blending makes motion look more continuous; it does **not** add real FPS. 
 ./gradlew build
 ```
 
-The jar is written to `build/libs/`. For Minecraft 26.2: `./gradlew build -Pmc=26.2` (dependency versions in `versions/`). For 1.21.11: `./gradlew -p legacy build` (the parts that differ live in `src/legacy`); for 1.21.9 / 1.21.10: `./gradlew -p legacy build -Pmc=1.21.10`; for 1.21.6 – 1.21.8: `-Pmc=1.21.8`; for 1.21.5: `-Pmc=1.21.5`; for 1.21.4: `-Pmc=1.21.4`; for 1.21.2 – 1.21.3: `-Pmc=1.21.3`; for 1.21 – 1.21.1: `-Pmc=1.21.1` (these three have no Fabric client game test API, so `runSelftest` replaces `runClientGameTest`).
+The jar is written to `build/libs/`. For Minecraft 26.2: `./gradlew build -Pmc=26.2` (dependency versions in `versions/`). For 1.21.11: `./gradlew -p legacy build` (the parts that differ live in `src/legacy`); for 1.21.9 / 1.21.10: `./gradlew -p legacy build -Pmc=1.21.10`; for 1.21.6 – 1.21.8: `-Pmc=1.21.8`; for 1.21.5: `-Pmc=1.21.5`; for 1.21.4: `-Pmc=1.21.4`; for 1.21.2 – 1.21.3: `-Pmc=1.21.3`; for 1.21 – 1.21.1: `-Pmc=1.21.1`.
 
 ## Author
 
