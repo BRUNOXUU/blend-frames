@@ -14,6 +14,10 @@ if (project.hasProperty("mc")) {
 	p.each { k, v -> project.ext.set(k, v) }
 	mcOverlays = (project.findProperty('legacy_overlay') ?: project.property('mc')).tokenize(",")*.trim().collect { file("../src/legacy-${it}") }
 }
+// Run the tests against other Sodium / Sodium Extra builds than the ones the jar is compiled with,
+// e.g. -PsodiumRuntime=mc1.21.1-0.6.13-fabric -PsodiumExtraRuntime=mc1.21.1-0.6.0+fabric.
+def sodiumRuntime = project.findProperty("sodiumRuntime") ?: project.sodium_version
+def sodiumExtraRuntime = project.findProperty("sodiumExtraRuntime") ?: project.sodium_extra_version
 
 // Same mod version as the main build.
 def rootProps = new Properties()
@@ -77,8 +81,8 @@ dependencies {
 	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
 	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 	modCompileOnly "maven.modrinth:sodium:${project.sodium_version}"
-	modLocalRuntime "maven.modrinth:sodium:${project.sodium_version}"
-	modLocalRuntime "maven.modrinth:sodium-extra:${project.sodium_extra_version}"
+	modLocalRuntime "maven.modrinth:sodium:${sodiumRuntime}"
+	modLocalRuntime "maven.modrinth:sodium-extra:${sodiumExtraRuntime}"
 	modCompileOnly "maven.modrinth:modmenu:${project.modmenu_version}"
 	modLocalRuntime "maven.modrinth:modmenu:${project.modmenu_version}"
 	compileOnly "org.jspecify:jspecify:1.0.0"
@@ -90,6 +94,17 @@ processResources {
 	inputs.property "version", v
 	inputs.property "minecraft_dep", mcDep
 	filesMatching("fabric.mod.json") { expand "version": v, "minecraft_dep": mcDep }
+	// Without its page class, the Sodium settings tab entrypoint must go too: a Sodium build with the
+	// config API (such as the 0.8 backports) would otherwise crash at startup trying to load it.
+	def noSodiumPage = dropped.contains("dev/blendframes/compat/SodiumConfigPage.java")
+	inputs.property "noSodiumPage", noSodiumPage
+	doLast {
+		if (!noSodiumPage) return
+		def f = new File(destinationDir, "fabric.mod.json")
+		def json = new groovy.json.JsonSlurper().parse(f)
+		json.entrypoints.remove("sodium:config_api_user")
+		f.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(json))
+	}
 }
 
 tasks.withType(JavaCompile).configureEach { it.options.release = 21 }

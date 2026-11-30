@@ -111,7 +111,7 @@ public class SelfTest implements ClientModInitializer {
 
 		onClient(mc -> {
 			BlendConfig.mode = BlendMode.X2;
-			me.flashyreese.mods.sodiumextra.client.SodiumExtraClientMod.options().extraSettings.showFps = true;
+			showSodiumExtraFps();
 			CameraSpin.start(mc, 30f);
 			return null;
 		});
@@ -132,6 +132,10 @@ public class SelfTest implements ClientModInitializer {
 		List<String> video = onClient(mc -> widgetLabels(mc.screen));
 		LOGGER.info("RESULT video settings: {}", video.stream().filter(l -> l.startsWith("Frame Blending")).toList());
 		check(video.stream().anyMatch(l -> l.equals("Frame Blending: 2x")), "Frame Blending option missing from Video Settings");
+
+		// Sodium settings tab (only where Sodium has a config API).
+		String sodiumTab = onClient(mc -> SodiumTabCheck.run((ok, message) -> check(ok, message)));
+		LOGGER.info("RESULT sodium tab: {}", sodiumTab);
 
 		// Mod Menu: our config screen opens and lists every option.
 		onClient(mc -> {
@@ -293,6 +297,17 @@ public class SelfTest implements ClientModInitializer {
 			}
 		}
 		return true;
+	}
+
+	/** Turns on Sodium Extra's FPS counter; by reflection, since its options class moved between versions. */
+	private static void showSodiumExtraFps() {
+		try {
+			Object options = Class.forName("me.flashyreese.mods.sodiumextra.client.SodiumExtraClientMod").getMethod("options").invoke(null);
+			Object extra = options.getClass().getField("extraSettings").get(options);
+			extra.getClass().getField("showFps").setBoolean(extra, true);
+		} catch (ReflectiveOperationException e) {
+			LOGGER.warn("Could not turn on the Sodium Extra FPS counter", e);
+		}
 	}
 
 	private static void saveTarget(com.mojang.blaze3d.pipeline.RenderTarget target, Path file) {

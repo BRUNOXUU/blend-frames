@@ -35,7 +35,7 @@ Available for Minecraft 26.3, 26.2 and 1.21 – 1.21.11. Tested with Sodium 0.9.
 
 - **Required:** Fabric Loader 0.20.1+, Fabric API.
 - **Optional:** Sodium (settings tab), Sodium Extra (FPS counter), Mod Menu (settings screen).
-- On 1.21 – 1.21.10 Sodium 0.6 / 0.7 has no settings tab support: use Mod Menu or F8 there.
+- On 1.21 – 1.21.10 Sodium 0.6 / 0.7 has no settings tab support: use Mod Menu or F8 there (with the Sodium 0.8 backport for 1.21.1, the Blend Frames tab is in Sodium's settings).
 - **Client-side only:** you can join any server with it.
 
 ---
